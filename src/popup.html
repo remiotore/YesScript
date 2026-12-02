@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>YesScript</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header>
+    <h1>YesScript</h1>
+    <label class="mode">
+      <input id="protection-mode" type="checkbox">
+      <span>Protection enabled (block insecure and suspicious scripts)</span>
+    </label>
+    <p id="status" role="status">Loading policy…</p>
+    <button id="reload-page" type="button" hidden>Reload website</button>
+  </header>
+  <main>
+    <p class="note">When enabled, HTTP scripts and HTTPS scripts that are suspicious, unavailable, or too large to scan are blocked. Clean HTTPS scripts are allowed automatically. You can manually allow or revoke an exact script URL. When disabled, this extension allows all scripts. Reload the page to retry requests after changing policy.</p>
+    <div class="report-actions">
+      <button id="export-json" type="button">Export JSON</button>
+      <button id="export-csv" type="button">Export CSV</button>
+    </div>
+    <section class="chart-panel" aria-label="Script behavior signal chart">
+      <h2>Observed behavior signals</h2>
+      <canvas id="signal-chart" height="180" aria-label="Counts of static script behavior signals"></canvas>
+    </section>
+    <nav class="finding-navigation" aria-label="Suspicious finding navigation">
+      <button id="previous-finding" type="button" disabled>← Previous finding</button>
+      <span id="finding-position" aria-live="polite">0 findings</span>
+      <button id="next-finding" type="button" disabled>Next finding →</button>
+    </nav>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Script (click name for full code)</th>
+            <th>Policy</th>
+            <th>Findings</th>
+            <th>Heuristics</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody id="scripts">
+          <tr><td colspan="5">No script requests observed for this page yet.</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="disclaimer">Heuristic matches and signal counts are not a safety score or proof of malware. Scans inspect fetched source as text and do not execute it. Browser-internal and local pages are outside this policy.</p>
+  </main>
+  <dialog id="code-dialog" aria-labelledby="code-dialog-title">
+    <header class="code-dialog-header">
+      <div>
+        <h2 id="code-dialog-title">Script source</h2>
+        <p id="code-dialog-url"></p>
+      </div>
+      <button id="close-code-dialog" type="button" aria-label="Close code view">Close</button>
+    </header>
+    <div class="source-controls">
+      <button id="toggle-code-format" type="button">Show raw</button>
+      <span>Source is displayed as text and is never executed.</span>
+    </div>
+    <pre class="source-code"><code id="full-script-code"></code></pre>
+  </dialog>
+  <script src="formatter.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

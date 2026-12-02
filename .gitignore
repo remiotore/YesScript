@@ -1,0 +1,6 @@
+# Generated extension packages and existing local builds
+web-ext-artifacts/
+unpacked/
+*.xpi
+*.zip
+*.crx

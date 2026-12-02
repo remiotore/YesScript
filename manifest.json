@@ -1,0 +1,50 @@
+{
+  "manifest_version": 3,
+  "name": "YesScript",
+  "version": "1.0.0",
+  "description": "Inspect website scripts, review security signals, and control exact script URLs.",
+  "icons": {
+    "16": "src/icons/icon-16.png",
+    "32": "src/icons/icon-32.png",
+    "48": "src/icons/icon-48.png",
+    "96": "src/icons/icon-96.png",
+    "128": "src/icons/icon-128.png"
+  },
+  "minimum_chrome_version": "121",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "yesscript@example.org",
+      "strict_min_version": "128.0"
+    }
+  },
+  "permissions": [
+    "activeTab",
+    "declarativeNetRequest",
+    "storage",
+    "webRequest"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "background": {
+    "service_worker": "src/service-worker.js",
+    "scripts": ["src/policy.js", "src/inspector.js", "src/background.js"]
+  },
+  "action": {
+    "default_title": "YesScript",
+    "default_popup": "src/popup.html",
+    "default_icon": {
+      "16": "src/icons/icon-16.png",
+      "32": "src/icons/icon-32.png"
+    }
+  },
+  "declarative_net_request": {
+    "rule_resources": [
+      {
+        "id": "block_scripts",
+        "enabled": true,
+        "path": "src/rules.json"
+      }
+    ]
+  }
+}

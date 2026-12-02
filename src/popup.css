@@ -1,0 +1,365 @@
+:root {
+  color-scheme: dark;
+  font: 14px system-ui, sans-serif;
+}
+
+body {
+  margin: 0;
+  min-width: 580px;
+  max-width: 900px;
+  color: CanvasText;
+  background: Canvas;
+}
+
+header, main {
+  padding: .75rem;
+}
+
+h1 {
+  margin: 0 0 .75rem;
+  font-size: 1.25rem;
+}
+
+.mode {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  font-weight: 650;
+}
+
+#status, .note, .disclaimer {
+  margin: .5rem 0 0;
+}
+
+.note, .disclaimer {
+  color: GrayText;
+  font-size: .82rem;
+}
+
+.report-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: .5rem;
+  margin: .75rem 0;
+}
+
+.chart-panel {
+  margin: .75rem 0;
+}
+
+.chart-panel h2 {
+  font-size: 1rem;
+  margin: 0 0 .4rem;
+}
+
+.finding-navigation {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: .5rem;
+  margin: .6rem 0;
+}
+
+.finding-navigation span {
+  min-width: 7rem;
+  color: GrayText;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+#signal-chart {
+  display: block;
+  width: 100%;
+  height: 130px;
+}
+
+.table-wrap {
+  overflow: auto;
+  max-height: 58vh;
+  border: 1px solid color-mix(in srgb, CanvasText 20%, Canvas);
+  border-radius: .45rem;
+}
+
+table {
+  width: 100%;
+  min-width: 560px;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-size: .76rem;
+}
+
+thead th:nth-child(1) { width: 34%; }
+thead th:nth-child(2) { width: 18%; }
+thead th:nth-child(3) { width: 14%; }
+thead th:nth-child(4) { width: 22%; }
+thead th:nth-child(5) { width: 12%; }
+
+tbody tr[data-script-url] {
+  transition: background-color .12s ease;
+}
+
+tbody tr[data-script-url]:hover {
+  background: color-mix(in srgb, Highlight 8%, Canvas);
+}
+
+th, td {
+  border-bottom: 1px solid color-mix(in srgb, CanvasText 15%, Canvas);
+  padding: .45rem .5rem;
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+th {
+  position: sticky;
+  top: 0;
+  background: Canvas;
+  z-index: 1;
+  color: GrayText;
+  font-size: .7rem;
+  font-weight: 650;
+  letter-spacing: .025em;
+  text-transform: uppercase;
+}
+
+td:first-child {
+  font-weight: 550;
+}
+
+.script-inspect {
+  padding: 0;
+  border: 0;
+  color: LinkText;
+  background: transparent;
+  text-align: left;
+  white-space: normal;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.script-details td {
+  padding: .75rem;
+  background: color-mix(in srgb, CanvasText 4%, Canvas);
+}
+
+.findings-summary {
+  font-variant-numeric: tabular-nums;
+}
+
+.findings-badge {
+  display: inline-block;
+  padding: .18rem .42rem;
+  border: 1px solid color-mix(in srgb, Highlight 30%, Canvas);
+  border-radius: 999px;
+  color: color-mix(in srgb, Highlight 72%, CanvasText);
+  background: color-mix(in srgb, Highlight 9%, Canvas);
+  font-size: .68rem;
+  font-weight: 650;
+  line-height: 1.2;
+}
+
+.expand-mark {
+  margin-left: .35rem;
+  color: GrayText;
+  font-size: .8rem;
+}
+
+.policy-cell {
+  font-size: .72rem;
+  font-weight: 600;
+}
+
+.policy-allowed {
+  color: color-mix(in srgb, #36a269 72%, CanvasText);
+}
+
+.policy-blocked {
+  color: color-mix(in srgb, #e0a000 78%, CanvasText);
+}
+
+.policy-cell[title]:hover {
+  text-decoration: underline dotted;
+  text-underline-offset: 2px;
+}
+
+.signal-grid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: .4rem;
+  margin: .6rem 0;
+}
+
+.signal-grid > div {
+  padding: .35rem .2rem;
+  border: 1px solid color-mix(in srgb, CanvasText 18%, Canvas);
+  border-radius: .25rem;
+  text-align: center;
+}
+
+.signal-grid dt {
+  color: GrayText;
+  font-size: .75rem;
+}
+
+.signal-grid dd {
+  margin: .2rem 0 0;
+  font-size: 1rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.evidence-list {
+  display: grid;
+  gap: .45rem;
+  margin: .55rem 0 0;
+  padding-left: 1.5rem;
+}
+
+.evidence-list li {
+  padding-left: .25rem;
+}
+
+.line-number, .line-signals {
+  display: inline-block;
+  margin-right: .65rem;
+  color: GrayText;
+  font-size: .75rem;
+}
+
+.evidence-list code {
+  display: block;
+  margin-top: .2rem;
+  padding: .4rem;
+  border-left: 3px solid #d28b00;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  font: .78rem ui-monospace, monospace;
+}
+
+.matched-code-sections {
+  margin-top: .75rem;
+  padding-top: .65rem;
+  border-top: 1px solid GrayText;
+}
+
+.source-controls {
+  display: flex;
+  align-items: center;
+  gap: .75rem;
+}
+
+.source-controls span {
+  color: GrayText;
+  font-size: .75rem;
+}
+
+.source-code {
+  max-height: 65vh;
+  overflow: auto;
+  padding: .65rem;
+  border: 1px solid GrayText;
+  background: Canvas;
+  tab-size: 2;
+  white-space: pre;
+  font: .78rem/1.45 ui-monospace, monospace;
+}
+
+.source-code code {
+  overflow-wrap: normal;
+}
+
+.matched-code-sections h3 {
+  margin: .75rem 0 .4rem;
+  font-size: .9rem;
+}
+
+.matched-code {
+  max-height: 24rem;
+  margin: .4rem 0;
+  padding: .5rem;
+  overflow: auto;
+  border-left: 3px solid #d28b00;
+  background: Canvas;
+  tab-size: 2;
+  white-space: pre;
+  font: .76rem/1.45 ui-monospace, monospace;
+}
+
+#code-dialog {
+  width: min(90vw, 1000px);
+  max-width: 90vw;
+  max-height: 90vh;
+  padding: 1rem;
+  color: CanvasText;
+  background: Canvas;
+  border: 1px solid GrayText;
+  border-radius: .5rem;
+}
+
+#code-dialog::backdrop {
+  background: rgb(0 0 0 / 65%);
+}
+
+.code-dialog-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0 0 .5rem;
+}
+
+.code-dialog-header h2, .code-dialog-header p {
+  margin: 0 0 .35rem;
+}
+
+.code-dialog-header p {
+  color: GrayText;
+  font-size: .78rem;
+  overflow-wrap: anywhere;
+}
+
+tr.suspicious td {
+  background: color-mix(in srgb, #e0a000 14%, Canvas);
+}
+
+tbody tr[data-script-url] {
+  cursor: pointer;
+}
+
+tr.selected-finding td {
+  outline: 1px solid #d28b00;
+  outline-offset: -1px;
+}
+
+tr.allowed td {
+  background: color-mix(in srgb, #208040 12%, Canvas);
+}
+
+button {
+  cursor: pointer;
+}
+
+.finding-navigation button,
+.report-actions button,
+.source-controls button,
+#reload-page {
+  white-space: nowrap;
+}
+
+button:not(:disabled):hover {
+  filter: brightness(1.12);
+}
+
+button:disabled {
+  cursor: default;
+}
+
+@media (max-width: 640px) {
+  body {
+    min-width: 560px;
+  }
+
+  .signal-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}

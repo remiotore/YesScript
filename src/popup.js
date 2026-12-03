@@ -5,7 +5,16 @@ const table = document.querySelector("#scripts");
 const tableWrap = document.querySelector(".table-wrap");
 const status = document.querySelector("#status");
 const protectionMode = document.querySelector("#protection-mode");
+const siteProtectionMode = document.querySelector("#site-protection-mode");
+const siteProtectionLabel = document.querySelector("#site-protection-label");
+const siteInherit = document.querySelector("#site-inherit");
+const siteModeDescription = document.querySelector("#site-mode-description");
 const reloadPage = document.querySelector("#reload-page");
+const securityLevelOptions = [...document.querySelectorAll('input[name="security-level"]')];
+const securityLevelStatus = document.querySelector("#security-level-status");
+const popupTitle = document.querySelector("#popup-title");
+const scanLimitForm = document.querySelector("#scan-limit-form");
+const scanLimitInput = document.querySelector("#scan-limit-kib");
 const chart = document.querySelector("#signal-chart");
 const previousFinding = document.querySelector("#previous-finding");
 const nextFinding = document.querySelector("#next-finding");
@@ -17,6 +26,7 @@ const closeCodeDialog = document.querySelector("#close-code-dialog");
 const toggleCodeFormat = document.querySelector("#toggle-code-format");
 const fullScriptCode = document.querySelector("#full-script-code");
 let activeTabId;
+let activeSiteHost;
 const openScriptDetails = new Set();
 let findingItems = [];
 let selectedFindingUrl;
@@ -25,6 +35,26 @@ const sourceViews = new Map();
 const sourceLoading = new Set();
 const sourcePromises = new Map();
 let activeCodeUrl;
+let scanLimitDirty = false;
+
+const JS_QUIPS = [
+  "Roll back to simple JS. The script has suffered enough.",
+  "One tiny script, seven build steps, and a regex with its own postcode.",
+  "Modern JavaScript: a framework wearing a script tag as a disguise.",
+  "This used to fit in one <script> tag. We should talk.",
+  "Somewhere under this bundle, a simple function is asking to be set free.",
+  "JavaScript: now with extra layers between you and hello world.",
+  "Why is this regex wearing an entire toolchain?",
+  "The bundle has more transformations than the code has ideas.",
+  "A humble script went in. A syntax lasagna came out.",
+  "Maybe the real source map was the build tools we met along the way.",
+];
+const selectedQuip = JS_QUIPS[Math.floor(Math.random() * JS_QUIPS.length)];
+const quip = document.createElement("span");
+quip.className = "title-quip";
+quip.textContent = ` - ${selectedQuip}`;
+quip.setAttribute("aria-label", selectedQuip);
+popupTitle.appendChild(quip);
 
 async function request(message) {
   const response = await api.runtime.sendMessage(message);
@@ -45,6 +75,41 @@ function displayUrl(value) {
   return `${url.host}${url.pathname}${url.search ? "?…" : ""}`;
 }
 
+function formattedMatchRanges(source) {
+  const outputOffsets = new Map();
+  source.sourceMap.forEach((sourceOffset, outputOffset) => {
+    if (sourceOffset !== null) outputOffsets.set(sourceOffset, outputOffset);
+  });
+  return source.matches.map(match => {
+    const start = outputOffsets.get(match.start);
+    const last = outputOffsets.get(match.end - 1);
+    return start === undefined || last === undefined ? null : {
+      start,
+      end:last + 1,
+      signal:match.signal,
+    };
+  }).filter(Boolean).sort((a, b) => a.start - b.start);
+}
+
+function appendHighlightedText(container, text, start, end, ranges) {
+  let cursor = start;
+  for (const range of ranges) {
+    const highlightStart = Math.max(start, range.start, cursor);
+    const highlightEnd = Math.min(end, range.end);
+    if (highlightEnd <= highlightStart) continue;
+    if (highlightStart > cursor) {
+      container.appendChild(document.createTextNode(text.slice(cursor, highlightStart)));
+    }
+    const highlight = document.createElement("mark");
+    highlight.className = "source-highlight";
+    highlight.title = range.signal || "Matched source";
+    highlight.textContent = text.slice(highlightStart, highlightEnd);
+    container.appendChild(highlight);
+    cursor = highlightEnd;
+  }
+  if (cursor < end) container.appendChild(document.createTextNode(text.slice(cursor, end)));
+}
+
 function evidenceListItem(evidence) {
   const evidenceItem = document.createElement("li");
   const lineNumber = document.createElement("span");
@@ -60,14 +125,21 @@ function evidenceListItem(evidence) {
 }
 
 async function loadSource(item) {
-  if (sourceViews.has(item.url)) return sourceViews.get(item.url);
+  if (sourceViews.has(item.url)) {
+    const saved = sourceViews.get(item.url);
+    saved.matches = item.scan?.evidence?.flatMap(evidence => evidence.matches || []) || [];
+    return saved;
+  }
   if (sourcePromises.has(item.url)) return sourcePromises.get(item.url);
   sourceLoading.add(item.url);
   const pending = request({type: "getSource", url: item.url, tabId: activeTabId})
     .then(result => {
+    const formatted = ScriptFormatter.formatWithMap(result.source);
     const source = {
       raw: result.source,
-      formatted: ScriptFormatter.format(result.source),
+      formatted: formatted.code,
+      sourceMap: formatted.sourceMap,
+      matches: item.scan?.evidence?.flatMap(evidence => evidence.matches || []) || [],
       rawMode: false,
     };
     sourceViews.set(item.url, source);
@@ -110,7 +182,20 @@ function renderCodeDialog() {
   codeDialogUrl.textContent = activeCodeUrl;
   toggleCodeFormat.textContent = source.rawMode ? "Show formatted" : "Show raw";
   toggleCodeFormat.disabled = false;
-  fullScriptCode.textContent = source.rawMode ? source.raw : source.formatted;
+  const text = source.rawMode ? source.raw : source.formatted;
+  const ranges = source.rawMode
+    ? source.matches.map(match => ({
+      start:match.start, end:match.end, signal:match.signal,
+    })).sort((a, b) => a.start - b.start)
+    : formattedMatchRanges(source);
+  const fragment = document.createDocumentFragment();
+  appendHighlightedText(fragment, text, 0, text.length, ranges);
+  fullScriptCode.replaceChildren(fragment);
+  const firstHighlight = fullScriptCode.querySelector(".source-highlight");
+  if (firstHighlight && !source.rawMode) {
+    const scroller = fullScriptCode.parentElement;
+    scroller.scrollTop = Math.max(0, firstHighlight.offsetTop - scroller.offsetTop - 24);
+  }
 }
 
 function matchedCodeSections(item, state) {
@@ -142,10 +227,10 @@ function matchedCodeSections(item, state) {
     section.appendChild(loadButton);
     return section;
   }
-  const lines = saved.raw.split(/\r?\n/);
-  const ranges = item.scan.evidence.map(match => ({
-    start: Math.max(1, match.line - 2),
-    end: Math.min(lines.length, match.line + 2),
+  const matches = formattedMatchRanges(saved);
+  const ranges = matches.map(match => ({
+    start:Math.max(0, match.start - 180),
+    end:Math.min(saved.formatted.length, match.end + 420),
   })).sort((a, b) => a.start - b.start);
   const mergedRanges = [];
   for (const range of ranges) {
@@ -158,13 +243,11 @@ function matchedCodeSections(item, state) {
   }
   for (const range of mergedRanges) {
     const code = document.createElement("code");
-    code.textContent = lines.slice(range.start - 1, range.end)
-      .map((line, index) => `${range.start + index} │ ${line}`)
-      .join("\n");
-  const pre = document.createElement("pre");
+    appendHighlightedText(code, saved.formatted, range.start, range.end, matches);
+    const pre = document.createElement("pre");
     pre.className = "matched-code";
-  pre.appendChild(code);
-  section.appendChild(pre);
+    pre.appendChild(code);
+    section.appendChild(pre);
   }
   return section;
 }
@@ -207,70 +290,32 @@ function drawChart(items) {
   });
 }
 
-function exportFindings(state, format) {
-  const report = {
-    product: "YesScript",
-    generatedAt: new Date().toISOString(),
-    protectionEnabled: state.protectionEnabled,
-    heuristicDisclaimer: "Signals are heuristics, not a safety score or proof of malware.",
-    scripts: state.observed.map(({url, firstSeen, scan}) => ({
-      url,
-      firstSeen: new Date(firstSeen).toISOString(),
-      verdict: scan?.verdict || "not-scanned",
-      reason: scan?.reason || "",
-      rules: scan?.rules || [],
-      explanations: scan?.explanations || [],
-      evidence: scan?.evidence || [],
-      evidenceTruncated: scan?.evidenceTruncated || false,
-      stats: scan?.stats || null,
-      manuallyAllowed: state.allowedUrls.includes(url),
-      automaticallyAllowed: state.autoAllowedUrls.includes(url),
-      manuallyBlocked: state.blockedUrls.includes(url),
-      autoAllowError: scan?.allowError || "",
-    })),
-  };
-  let content, type, extension;
-  if (format === "json") {
-    content = JSON.stringify(report, null, 2);
-    type = "application/json";
-    extension = "json";
-  } else {
-    const columns = ["url", "verdict", "reason", "rules", "evidence",
-      "manuallyAllowed", "automaticallyAllowed", "manuallyBlocked", ...SIGNALS.map(([key]) => key)];
-    const escape = value => `"${String(value ?? "").replaceAll('"', '""')}"`;
-    content = [
-      columns.join(","),
-      ...report.scripts.map(script => [
-        script.url,
-        script.verdict,
-        script.reason,
-        script.explanations.join("; "),
-        script.evidence.map(item =>
-          `line ${item.line} [${item.signals.join(", ")}]: ${item.text}`
-        ).join("\n"),
-        script.manuallyAllowed,
-        script.automaticallyAllowed,
-        script.manuallyBlocked,
-        ...SIGNALS.map(([key]) => script.stats?.[key] ?? ""),
-      ].map(escape).join(",")),
-    ].join("\r\n");
-    type = "text/csv";
-    extension = "csv";
-  }
-  const blobUrl = URL.createObjectURL(new Blob([content], {type}));
-  const link = document.createElement("a");
-  link.href = blobUrl;
-  link.download = `script-findings-${new Date().toISOString().replaceAll(":", "-")}.${extension}`;
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
-}
-
 function render(state) {
   const tableScrollTop = tableWrap.scrollTop;
   const pageScrollTop = window.scrollY;
   protectionMode.checked = state.protectionEnabled;
+  siteProtectionMode.disabled = !activeSiteHost;
+  siteInherit.disabled = !activeSiteHost;
+  const hasExactSiteOverride = Boolean(activeSiteHost &&
+    Object.hasOwn(state.siteProtection || {}, activeSiteHost));
+  siteInherit.hidden = !hasExactSiteOverride;
+  siteProtectionMode.checked = Boolean(state.protectionEnabledOnSite);
+  siteProtectionLabel.textContent = activeSiteHost
+    ? `Protection on this site (${activeSiteHost})`
+    : "Protection on this site";
+  siteModeDescription.textContent = !activeSiteHost
+    ? "Site-specific protection is available on HTTP(S) pages."
+    : hasExactSiteOverride
+      ? "This site has an override; subdomains are included."
+      : state.siteOverrideHost
+        ? `This site follows the ${state.siteProtection[state.siteOverrideHost] ? "enabled" : "disabled"} override for ${state.siteOverrideHost}.`
+        : "This site follows the global setting; subdomains are included.";
+  if (!scanLimitDirty) scanLimitInput.value = String(state.scanLimitKiB || 512);
   table.replaceChildren();
   const items = state.observed || [];
+  for (const option of securityLevelOptions) {
+    option.checked = option.value === (state.securityLevel || "medium");
+  }
   findingItems = items.filter(item => item.scan?.verdict === "suspicious");
   if (!findingItems.some(item => item.url === selectedFindingUrl)) {
     selectedFindingUrl = findingItems[0]?.url;
@@ -287,27 +332,31 @@ function render(state) {
   findingRows = new Map();
   const hasPendingRetry = items.some(item =>
     item.scan?.verdict === "no heuristic match" &&
-    state.protectionEnabled &&
-    state.autoAllowedUrls.includes(item.url) &&
+    state.protectionEnabledOnSite &&
+    (state.protectionEnabled
+      ? state.autoAllowedUrls.includes(item.url)
+      : state.siteAutoAllowedUrls?.[state.siteOverrideHost || activeSiteHost]?.includes(item.url)) &&
     item.scannedAt > item.firstSeen
   );
   const scanInProgress = items.some(item => item.scan?.verdict === "scanning");
-  const cleanNeedsApproval = items.some(item =>
+  const noMatchNeedsApproval = items.some(item =>
     item.scan?.verdict === "no heuristic match" &&
-    state.protectionEnabled &&
-    !state.allowedUrls.includes(item.url) &&
-    !state.autoAllowedUrls.includes(item.url) &&
-    !state.blockedUrls.includes(item.url)
+    state.protectionEnabledOnSite &&
+    !(state.protectionEnabled
+      ? state.allowedUrls.includes(item.url) || state.autoAllowedUrls.includes(item.url) ||
+        state.blockedUrls.includes(item.url)
+      : state.siteAutoAllowedUrls?.[state.siteOverrideHost || activeSiteHost]?.includes(item.url) ||
+        state.siteBlockedUrls?.[state.siteOverrideHost || activeSiteHost]?.includes(item.url))
   );
   reloadPage.hidden = !hasPendingRetry || scanInProgress;
   if (reloadPage.hidden && scanInProgress) {
     status.textContent = "Scanning scripts… Reload will be available when scanning finishes.";
   } else if (!reloadPage.hidden) {
-    status.textContent = "Clean scan complete. Reload once to retry blocked requests; the scan will be reused.";
-  } else if (cleanNeedsApproval) {
-    status.textContent = "A clean script has no allow rule yet. Review its policy details or choose Allow clean script.";
+    status.textContent = "No heuristic matches found. Reload once to retry blocked requests; the scan will be reused.";
+  } else if (noMatchNeedsApproval) {
+    status.textContent = "A script has no heuristic match and no allow rule yet. Review its policy or allow the exact URL.";
   } else if (items.some(item => item.scan?.verdict === "no heuristic match")) {
-    status.textContent = "Clean script scan results are already applied for this page.";
+    status.textContent = "No heuristic matches found; policy rules are applied for this page.";
   }
   drawChart(items);
   if (!items.length) {
@@ -323,7 +372,12 @@ function render(state) {
     const manuallyAllowed = state.allowedUrls.includes(item.url);
     const automaticallyAllowed = state.autoAllowedUrls.includes(item.url);
     const manuallyBlocked = state.blockedUrls.includes(item.url);
-    const allowed = manuallyAllowed || automaticallyAllowed;
+    const scopedHost = state.siteOverrideHost || activeSiteHost;
+    const scopedAllowed = state.siteAutoAllowedUrls?.[scopedHost]?.includes(item.url);
+    const scopedBlocked = state.siteBlockedUrls?.[scopedHost]?.includes(item.url);
+    const allowed = state.protectionEnabled
+      ? manuallyAllowed || automaticallyAllowed
+      : Boolean(scopedAllowed);
     const row = table.insertRow();
     row.dataset.scriptUrl = item.url;
     row.classList.toggle("expanded", openScriptDetails.has(item.url));
@@ -349,6 +403,12 @@ function render(state) {
         signalGrid.appendChild(signal);
       }
       detailsCell.appendChild(signalGrid);
+    }
+    if (result?.sha256) {
+      const fingerprint = document.createElement("p");
+      fingerprint.className = "source-fingerprint";
+      fingerprint.textContent = `SHA-256: ${result.sha256}`;
+      detailsCell.appendChild(fingerprint);
     }
     if (result?.evidence?.length) {
       const evidenceList = document.createElement("ol");
@@ -408,13 +468,16 @@ function render(state) {
       }
       await load();
     });
-    const policy = !state.protectionEnabled ? "Allowed (protection off)" :
-      allowed ? manuallyAllowed ? "Allowed (manual)" : "Allowed (clean scan)" :
-      manuallyBlocked ? "Blocked (manually revoked)" :
-      result?.allowError ? "Clean scan (auto-allow failed)" :
+    const policy = !state.protectionEnabledOnSite
+      ? state.protectionEnabled ? "Allowed (off on this site)" : "Allowed (protection off)" :
+      allowed ? manuallyAllowed ? "Allowed (manual)" :
+        scopedAllowed ? "Allowed (site rule)" : "Allowed (no heuristic match)" :
+      (state.protectionEnabled ? manuallyBlocked : scopedBlocked)
+        ? "Blocked (manually revoked)" :
+      result?.allowError ? "No heuristic match (auto-allow failed)" :
       result?.verdict === "insecure" ? "Blocked (HTTP)" :
       result?.verdict === "suspicious" ? "Blocked (heuristic match)" :
-      result?.verdict === "no heuristic match" ? "Clean scan (allow pending)" :
+      result?.verdict === "no heuristic match" ? "No heuristic match (allow pending)" :
       result?.verdict === "scanning" ? "Blocked (scanning)" :
       result?.verdict === "skipped" ? "Blocked (not scanned)" :
       result?.verdict === "error" ? "Blocked (scan failed)" : "Blocked";
@@ -448,7 +511,7 @@ function render(state) {
     cell(row, details, details);
     if (result?.verdict === "suspicious") row.classList.add("suspicious");
     const action = cell(row, "");
-    if (state.protectionEnabled && allowed) {
+    if (state.protectionEnabledOnSite && allowed) {
       const revoke = document.createElement("button");
       revoke.type = "button";
       revoke.textContent = "Revoke";
@@ -456,7 +519,7 @@ function render(state) {
       revoke.addEventListener("click", async () => {
         revoke.disabled = true;
         try {
-          await request({type: "revokeExact", url: item.url});
+          await request({type: "revokeExact", url: item.url, siteHost:activeSiteHost});
           status.textContent = "Exact URL revoked and blocked. Reload to retry.";
           await load();
         } catch (error) {
@@ -465,7 +528,7 @@ function render(state) {
         }
       });
       action.appendChild(revoke);
-    } else if (state.protectionEnabled) {
+    } else if (state.protectionEnabledOnSite) {
       const allow = document.createElement("button");
       allow.type = "button";
       allow.textContent = "Allow";
@@ -473,7 +536,9 @@ function render(state) {
       allow.addEventListener("click", async () => {
         allow.disabled = true;
         try {
-          await request({type: "allowExact", url: item.url, tabId: activeTabId});
+          await request({
+            type: "allowExact", url: item.url, tabId: activeTabId, siteHost:activeSiteHost,
+          });
           status.textContent = "Exact URL allowed. Reload to retry.";
           await load();
         } catch (error) {
@@ -529,7 +594,9 @@ async function moveFinding(direction) {
 }
 
 async function load(scans = new Map()) {
-  const state = await request({type: "getState", tabId: activeTabId});
+  const state = await request({
+    type: "getState", tabId: activeTabId, siteHost:activeSiteHost,
+  });
   render(state);
 }
 
@@ -558,6 +625,12 @@ toggleCodeFormat.addEventListener("click", () => {
     const [tab] = await api.tabs.query({active: true, currentWindow: true});
     activeTabId = tab?.id;
     if (activeTabId === undefined) throw new Error("No active tab");
+    try {
+      const tabUrl = new URL(tab.url);
+      if (["http:", "https:"].includes(tabUrl.protocol)) {
+        activeSiteHost = tabUrl.hostname.toLowerCase();
+      }
+    } catch {}
     await load();
     protectionMode.addEventListener("change", async () => {
       protectionMode.disabled = true;
@@ -565,7 +638,7 @@ toggleCodeFormat.addEventListener("click", () => {
         await request({type: "setProtection", enabled: protectionMode.checked,
           tabId: activeTabId});
         status.textContent = protectionMode.checked
-          ? "Protection enabled. HTTP and suspicious scripts are blocked; clean HTTPS scripts are allowed."
+          ? "Protection enabled. HTTP and suspicious scripts are blocked; scripts with no heuristic match are allowed."
           : "Protection disabled. This extension now allows all scripts.";
         await load();
       } catch (error) {
@@ -580,6 +653,38 @@ toggleCodeFormat.addEventListener("click", () => {
     } else {
       status.textContent = "Reload after policy changes to retry previously blocked requests.";
     }
+    siteProtectionMode.addEventListener("change", async () => {
+      siteProtectionMode.disabled = true;
+      try {
+        await request({
+          type:"setSiteProtection",
+          enabled:siteProtectionMode.checked,
+          siteHost:activeSiteHost,
+          tabId:activeTabId,
+        });
+        status.textContent = `Protection ${siteProtectionMode.checked ? "enabled" : "disabled"} on ${activeSiteHost} and its subdomains. Reload to apply to previously requested scripts.`;
+        await load();
+      } catch (error) {
+        status.textContent = error.message;
+        siteProtectionMode.checked = !siteProtectionMode.checked;
+      } finally {
+        siteProtectionMode.disabled = !activeSiteHost;
+      }
+    });
+    siteInherit.addEventListener("click", async () => {
+      siteInherit.disabled = true;
+      try {
+        await request({
+          type:"setSiteProtection", enabled:null, siteHost:activeSiteHost, tabId:activeTabId,
+        });
+        status.textContent = `Protection on ${activeSiteHost} now follows the global setting.`;
+        await load();
+      } catch (error) {
+        status.textContent = error.message;
+      } finally {
+        siteInherit.disabled = false;
+      }
+    });
   } catch (error) {
     status.textContent = error.message;
   }
@@ -595,24 +700,61 @@ reloadPage.addEventListener("click", async () => {
   }
 });
 
-document.querySelector("#export-json").addEventListener("click", async () => {
+scanLimitInput.addEventListener("input", () => {
+  scanLimitDirty = true;
+});
+
+scanLimitForm.addEventListener("submit", async event => {
+  event.preventDefault();
+  if (!scanLimitForm.reportValidity()) return;
+  const scanLimitKiB = Number(scanLimitInput.value);
+  if (!Number.isInteger(scanLimitKiB) || scanLimitKiB < 64 || scanLimitKiB > 15360) {
+    scanLimitInput.setCustomValidity("Enter a whole number from 64 to 15360 KiB.");
+    scanLimitInput.reportValidity();
+    return;
+  }
+  scanLimitInput.setCustomValidity("");
+  scanLimitInput.disabled = true;
+  status.textContent = `Saving ${scanLimitKiB} KiB scan limit and rescanning observed scripts…`;
   try {
-    exportFindings(await request({type: "getState", tabId: activeTabId}), "json");
+    await request({type:"setScanLimit", scanLimitKiB, tabId:activeTabId});
+    scanLimitDirty = false;
+    status.textContent = `Scan limit set to ${scanLimitKiB} KiB. Observed scripts were rescanned.`;
+    await load();
   } catch (error) {
     status.textContent = error.message;
+  } finally {
+    scanLimitInput.disabled = false;
   }
 });
 
-document.querySelector("#export-csv").addEventListener("click", async () => {
-  try {
-    exportFindings(await request({type: "getState", tabId: activeTabId}), "csv");
-  } catch (error) {
-    status.textContent = error.message;
-  }
-});
-
-setInterval(() => {
-  if (activeTabId !== undefined) load().catch(error => {
-    status.textContent = error.message;
+for (const option of securityLevelOptions) {
+  option.addEventListener("change", () => {
+    const level = option.value;
+    securityLevelOptions.forEach(input => { input.disabled = true; });
+    status.textContent = `Applying ${level} security level and rescanning observed scripts…`;
+    request({type:"setSecurityLevel", level, tabId:activeTabId}).then(async () => {
+      securityLevelStatus.textContent = `${level} security level applied`;
+      status.textContent = `${level[0].toUpperCase()}${level.slice(1)} security level applied. Observed scripts were rescanned.`;
+      await load();
+    }).catch(error => {
+      status.textContent = error.message;
+      load().catch(loadError => { status.textContent = loadError.message; });
+    }).finally(() => {
+      securityLevelOptions.forEach(input => { input.disabled = false; });
+    });
   });
-}, 1500);
+}
+
+api.storage.onChanged?.addListener((changes, area) => {
+  if ((area === "session" && changes.observed) ||
+      (area === "local" && Object.keys(changes).some(key =>
+        ["protectionEnabled", "allowedUrls", "autoAllowedUrls", "blockedUrls",
+          "analysisTests", "securityLevel", "scanLimitKiB", "siteProtection",
+          "siteAutoAllowedUrls", "siteBlockedUrls"]
+          .includes(key)))) {
+    load().catch(error => {
+      status.textContent = error.message;
+    });
+  }
+});

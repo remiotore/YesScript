@@ -20,11 +20,70 @@ h1 {
   font-size: 1.25rem;
 }
 
+.title-quip {
+  color: color-mix(in srgb, CanvasText 88%, Canvas);
+  font-size: .82rem;
+  font-weight: 450;
+  font-style: italic;
+}
+
+.scan-limit-settings {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: .25rem;
+  min-width: 0;
+  padding: .5rem;
+  border: 1px solid color-mix(in srgb, CanvasText 18%, Canvas);
+  border-radius: .35rem;
+}
+
+.scan-limit-settings label {
+  font-weight: 600;
+  font-size: .73rem;
+}
+
+.scan-limit-input {
+  display: flex;
+  align-items: center;
+  gap: .2rem;
+}
+
+.scan-limit-input input {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.scan-limit-input span, .scan-limit-help {
+  color: GrayText;
+  font-size: .66rem;
+}
+
+.scan-limit-help {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .mode {
   display: flex;
   align-items: center;
   gap: .5rem;
   font-weight: 650;
+}
+
+.site-mode {
+  display: flex;
+  align-items: center;
+  gap: .65rem;
+  margin-top: .5rem;
+}
+
+.site-mode-description {
+  margin: .25rem 0 0 1.65rem;
+  color: GrayText;
+  font-size: .78rem;
 }
 
 #status, .note, .disclaimer {
@@ -36,11 +95,73 @@ h1 {
   font-size: .82rem;
 }
 
-.report-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: .5rem;
+.security-settings {
   margin: .75rem 0;
+}
+
+.security-settings h2 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.security-levels {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: .45rem;
+  margin: .55rem 0 0;
+  padding: 0;
+  border: 0;
+}
+
+.security-level {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: start;
+  gap: .15rem .35rem;
+  min-width: 0;
+  padding: .5rem;
+  border: 1px solid color-mix(in srgb, CanvasText 24%, Canvas);
+  border-radius: .4rem;
+  cursor: pointer;
+  transition: background-color .12s ease, border-color .12s ease, box-shadow .12s ease;
+}
+
+.security-level:has(input:checked) {
+  border-color: Highlight;
+  background: color-mix(in srgb, Highlight 15%, Canvas);
+  box-shadow: inset 0 0 0 1px Highlight;
+}
+
+.security-level:focus-within {
+  outline: 2px solid Highlight;
+  outline-offset: 2px;
+}
+
+.security-level input {
+  grid-row: span 2;
+  margin: .15rem 0 0;
+  accent-color: Highlight;
+}
+
+.security-level-name {
+  font-weight: 700;
+}
+
+.security-level-description {
+  grid-column: 2;
+  color: GrayText;
+  font-size: .68rem;
+  line-height: 1.25;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  clip-path: inset(50%);
 }
 
 .chart-panel {
@@ -268,6 +389,13 @@ td:first-child {
   overflow-wrap: normal;
 }
 
+.source-highlight {
+  color: #241700;
+  background: #ffd166;
+  border-radius: .12rem;
+  box-shadow: 0 0 0 1px #ffd166;
+}
+
 .matched-code-sections h3 {
   margin: .75rem 0 .4rem;
   font-size: .9rem;
@@ -340,7 +468,6 @@ button {
 }
 
 .finding-navigation button,
-.report-actions button,
 .source-controls button,
 #reload-page {
   white-space: nowrap;

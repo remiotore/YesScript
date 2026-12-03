@@ -2,6 +2,7 @@
 
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
+const {webcrypto} = require("node:crypto");
 const vm = require("node:vm");
 const context = {URL, TextDecoder, Uint8Array, structuredClone};
 vm.createContext(context);
@@ -12,6 +13,7 @@ vm.runInContext(fs.readFileSync(`${__dirname}/../src/formatter.js`, "utf8"), con
 const {ScriptPolicy, ScriptInspector, ScriptFormatter} = context;
 const manifest = JSON.parse(fs.readFileSync(`${__dirname}/../manifest.json`, "utf8"));
 const staticRules = JSON.parse(fs.readFileSync(`${__dirname}/../src/rules.json`, "utf8"));
+const popupHtml = fs.readFileSync(`${__dirname}/../src/popup.html`, "utf8");
 assert.equal(manifest.name, "YesScript");
 assert.equal(manifest.action.default_title, "YesScript");
 assert.equal(manifest.browser_specific_settings.gecko.id, "yesscript@example.org");
@@ -41,6 +43,22 @@ assert.equal(manifest.browser_specific_settings.gecko.strict_min_version, "128.0
 assert.equal(manifest.declarative_net_request.rule_resources[0].id, "block_scripts");
 assert.equal(staticRules.length, 1);
 assert.deepEqual(staticRules[0].condition.resourceTypes, ["script"]);
+assert.match(popupHtml, /id="popup-title">YesScript<\/h1>/);
+assert.match(popupHtml, /id="scan-limit-kib"[^>]+min="64" max="15360"/);
+assert.match(fs.readFileSync(`${__dirname}/../src/popup.js`, "utf8"),
+  /quip\.textContent = ` - \$\{selectedQuip\}`/);
+assert.match(popupHtml, /name="security-level" value="low"/);
+assert.match(popupHtml, /name="security-level" value="medium"/);
+assert.match(popupHtml, /name="security-level" value="high"/);
+assert.match(popupHtml, /name="security-level" value="paranoid"/);
+assert.ok(popupHtml.indexOf('value="paranoid"') < popupHtml.indexOf('id="scan-limit-form"'));
+assert.doesNotMatch(popupHtml, /id="export-(?:json|csv)"/);
+assert.doesNotMatch(popupHtml, /data-analysis-test=/);
+assert.match(popupHtml, /id="protection-mode"/);
+assert.match(popupHtml, /id="site-protection-mode"/);
+assert.match(popupHtml, /id="site-inherit"/);
+const popupScript = fs.readFileSync(`${__dirname}/../src/popup.js`, "utf8");
+assert.doesNotMatch(popupScript, /exportFindings|export-json|export-csv/);
 
 const rules = ScriptPolicy.buildRules({
   allowedUrls: ["https://example.test/a.js?version=1"],
@@ -49,11 +67,46 @@ const rules = ScriptPolicy.buildRules({
 });
 assert.equal(rules.length, 2);
 assert.equal(rules[0].action.type, "allow");
-assert.ok(rules[0].condition.regexFilter.includes("clean\\.js"));
+assert.equal(rules[0].condition.urlFilter, "|https://example.test/clean.js|");
 assert.equal(rules[1].action.type, "block");
 assert.equal(rules[1].priority, 3);
-assert.match(rules[1].condition.regexFilter, /version=1/);
+assert.match(rules[1].condition.urlFilter, /version=1/);
+assert.equal(ScriptPolicy.normalizeScriptUrl("https://EXAMPLE.test/a.js"),
+  "https://example.test/a.js");
+assert.equal(ScriptPolicy.buildRules({
+  blockedUrls:["https://example.test/a*.js"],
+})[0].condition.regexFilter, "^https://example\\.test/a\\*\\.js$");
 assert.equal(ScriptPolicy.buildRules({}).length, 0);
+const siteOnlyRules = ScriptPolicy.buildRules({
+  protectionEnabled:false,
+  siteProtection:{"example.test":true},
+  siteAutoAllowedUrls:{"example.test":["https://example.test/clean.js"]},
+});
+assert.ok(siteOnlyRules.some(rule =>
+  rule.action.type === "block" &&
+  rule.condition.initiatorDomains?.includes("example.test")
+));
+assert.ok(siteOnlyRules.some(rule =>
+  rule.action.type === "allow" &&
+  rule.condition.initiatorDomains?.includes("example.test") &&
+  rule.condition.urlFilter?.includes("clean.js")
+));
+const disabledSiteRules = ScriptPolicy.buildRules({
+  protectionEnabled:true,
+  siteProtection:{"example.test":false},
+});
+assert.ok(disabledSiteRules.some(rule =>
+  rule.action.type === "allow" &&
+  rule.condition.initiatorDomains?.includes("example.test")
+));
+const nestedSiteRules = ScriptPolicy.buildRules({
+  protectionEnabled:true,
+  siteProtection:{"example.test":false,"child.example.test":true},
+});
+assert.ok(nestedSiteRules.some(rule =>
+  rule.action.type === "block" && rule.priority === 3 &&
+  rule.condition.initiatorDomains?.includes("child.example.test")
+));
 assert.throws(() => ScriptPolicy.buildRules({
   allowedUrls: ["javascript:alert(1)"],
 }));
@@ -75,6 +128,7 @@ assert.throws(() => ScriptPolicy.buildRules({
 
 const sample = `eval(atob("${"A".repeat(64)}"));`;
 const scan = ScriptInspector.analyze(sample);
+assert.equal(scan.version, ScriptInspector.VERSION);
 assert.equal(scan.verdict, "suspicious");
 assert.ok(scan.rules.includes("eval-decoder"));
 assert.equal(scan.stats.evalSinks, 1);
@@ -84,10 +138,40 @@ assert.ok(scan.evidence.some(item =>
   item.line === 1 && item.signals.includes("eval/Function") &&
   item.signals.includes("Base64 literal")
 ));
+assert.ok(scan.evidence.some(item =>
+  item.matches?.some(match => match.start === sample.indexOf("eval"))
+));
 assert.ok(scan.evidence[0].text.includes("eval(atob("));
 assert.ok(scan.evidence[0].fullText.includes("eval(atob("));
 assert.equal(scan.evidence[0].truncated, false);
 assert.doesNotThrow(() => structuredClone(scan));
+for (const evasion of [
+  "window['ev'+'al'](payload);",
+  "(0, eval)(payload);",
+  "Reflect.apply(eval, null, [payload]);",
+  "[].constructor.constructor(payload)();",
+]) {
+  assert.equal(ScriptInspector.analyze(evasion, {tests:["execution"]}).verdict,
+    "suspicious", evasion);
+}
+assert.equal(ScriptInspector.analyze("const callback = call;", {
+  tests:["execution"],
+}).verdict, "no heuristic match");
+assert.equal(ScriptInspector.analyze(
+  'const generatedToken = "4f0a92cc1738bb56e10d";',
+  {tests:["obfuscation"]},
+).rules.includes("high-entropy-obfuscation"), false);
+assert.deepEqual(
+  Array.from(ScriptInspector.SECURITY_LEVELS.medium.tests),
+  ["execution","decoders","injection"],
+);
+assert.deepEqual(
+  Array.from(ScriptInspector.SECURITY_LEVELS.paranoid.tests).sort(),
+  ["behavior","decoders","execution","injection","obfuscation"],
+);
+assert.ok(ScriptInspector.analyze(
+  "document.write('<script src=' + url);", {tests:["injection"]})
+  .rules.includes("document-injection"));
 const longLineScan = ScriptInspector.analyze(
   `eval(atob("${"A".repeat(64)}"));${"x".repeat(2000)}`
 );
@@ -98,8 +182,30 @@ const multiLineScan = ScriptInspector.analyze(
   Array(7).fill(`eval(atob("${"A".repeat(64)}"));`).join("\n")
 );
 assert.equal(multiLineScan.evidence.length, 7);
+assert.equal(ScriptInspector.analyze(
+  `const regex = /[//]/; eval(atob("${"A".repeat(64)}"));`).verdict,
+  "suspicious");
 assert.equal(ScriptInspector.analyze(`// ${sample}\nconst safe = true;`).verdict,
   "no heuristic match");
+assert.ok(ScriptInspector.TESTS.every(test =>
+  typeof test.defaultEnabled === "boolean" && test.id
+));
+assert.throws(() => ScriptInspector.normalizeTests(["not-a-test"]),
+  /Unknown analysis test category/);
+const packerScan = ScriptInspector.analyze("var _0x12ab = 1;", {
+  tests:["obfuscation"],
+});
+assert.ok(packerScan.rules.includes("packer-signature"));
+assert.ok(!ScriptInspector.analyze("var _0x12ab = 1;").rules.includes("packer-signature"));
+const behaviorScan = ScriptInspector.analyze(
+  "document.cookie; fetch('/collect');", {tests:["behavior"]});
+assert.ok(behaviorScan.rules.includes("exfiltration-behavior"));
+assert.ok(!ScriptInspector.analyze(
+  "document.cookie; fetch('/collect');").rules.includes("exfiltration-behavior"));
+const disabledScan = ScriptInspector.analyze(sample, {tests:["injection"]});
+assert.equal(disabledScan.verdict, "no heuristic match");
+assert.equal(disabledScan.stats.decoderCalls, 0);
+assert.equal(disabledScan.stats.base64Strings, 0);
 const lowSignalScan = ScriptInspector.analyze(`const note = "\\x41\\x42\\x43\\x44";`);
 assert.equal(lowSignalScan.verdict, "no heuristic match");
 assert.equal(lowSignalScan.stats.hexCount, 4);
@@ -109,6 +215,19 @@ const prettySource = ScriptFormatter.format("function f(){return {a:1,b:2};}");
 assert.match(prettySource, /function f\(\)\s*\{\n/);
 assert.match(prettySource, /return \{\n/);
 assert.match(prettySource, /a:1,\s*b:2/);
+const mappedPrettySource = ScriptFormatter.formatWithMap("function f(){eval('x');}");
+assert.equal(mappedPrettySource.sourceMap.length, mappedPrettySource.code.length);
+const formattedEvalPosition = mappedPrettySource.sourceMap.indexOf(
+  "function f(){eval('x');}".indexOf("eval")
+);
+assert.ok(formattedEvalPosition >= 0);
+assert.equal(mappedPrettySource.code.slice(formattedEvalPosition, formattedEvalPosition + 4),
+  "eval");
+const regexSource = "const pattern=/[{}\\/\\/]/gi;const safe=true;";
+const formattedRegexSource = ScriptFormatter.format(regexSource);
+assert.ok(formattedRegexSource.includes("/[{}\\/\\/]/gi"));
+assert.ok(formattedRegexSource.includes("const safe=true;"));
+assert.match(popupHtml, /Formatted for review only/);
 
 async function testBackgroundFlow() {
   const listeners = {};
@@ -121,6 +240,7 @@ async function testBackgroundFlow() {
   let enabledRulesets = ["block_scripts"];
   let rejectAllowRules = false;
   let fetchCount = 0;
+  const fetchOptions = [];
   const api = {
     runtime: {
       id: "extension-id",
@@ -161,7 +281,12 @@ async function testBackgroundFlow() {
   const background = {
     URL,
     TextDecoder,
+    TextEncoder,
     Uint8Array,
+    AbortController,
+    crypto:webcrypto,
+    setTimeout,
+    clearTimeout,
     console,
     chrome: api,
     importScripts: (...files) => {
@@ -169,8 +294,19 @@ async function testBackgroundFlow() {
         vm.runInContext(fs.readFileSync(`${__dirname}/../src/${file}`, "utf8"), background);
       }
     },
-    fetch: async url => {
+    fetch: async (url, options) => {
       fetchCount++;
+      fetchOptions.push(options);
+      if (url.includes("html-error")) {
+        return new Response("<html>error</html>", {
+          headers:{"content-type":"text/html"},
+        });
+      }
+      if (url.includes("large.js")) {
+        return new Response("x".repeat(70 * 1024), {
+          headers:{"content-type":"application/javascript"},
+        });
+      }
       return new Response(url.includes("clean") ? "const safe = true;" : sample);
     },
     Response,
@@ -207,11 +343,13 @@ async function testBackgroundFlow() {
   assert.equal(stateResponse.ok, true);
   assert.equal(stateResponse.result.observed.length, 3);
   assert.equal(stateResponse.result.protectionEnabled, true);
+  assert.equal(stateResponse.result.securityLevel, "medium");
+  assert.equal(stateResponse.result.scanLimitKiB, 512);
   assert.ok(stateResponse.result.sourceUrls.includes("https://example.test/clean.js"));
   assert.ok(stateResponse.result.autoAllowedUrls.includes("https://example.test/clean.js"));
   assert.equal(stateResponse.result.autoAllowedUrls.length, 101);
   assert.ok(dynamicRules.some(rule =>
-    rule.action.type === "allow" && rule.condition.regexFilter.includes("clean\\.js")
+    rule.action.type === "allow" && rule.condition.urlFilter.includes("clean.js")
   ));
   assert.ok(stateResponse.result.observed.some(item =>
     item.url === "http://example.test/insecure.js" && item.scan.verdict === "insecure"
@@ -224,6 +362,58 @@ async function testBackgroundFlow() {
   });
   assert.equal(sourceResponse.ok, true);
   assert.equal(sourceResponse.result.source, "const safe = true;");
+  assert.ok(fetchOptions.every(options =>
+    options.redirect === "follow" && options.signal instanceof AbortSignal
+  ));
+  listeners.beforeRequest({
+    tabId:7,
+    type:"script",
+    url:"https://example.test/html-error.js",
+  });
+  await new Promise(resolve => setTimeout(resolve, 20));
+  const contentTypeState = await send({type:"getState",tabId:7});
+  const contentTypeItem = contentTypeState.result.observed.find(item =>
+    item.url === "https://example.test/html-error.js"
+  );
+  assert.equal(contentTypeItem.scan.verdict, "error");
+  assert.match(contentTypeItem.scan.reason, /Unexpected content type/);
+  const firstScan = stateResponse.result.observed.find(item =>
+    item.url === "https://example.test/clean.js"
+  ).scan;
+  assert.match(firstScan.sha256, /^[a-f0-9]{64}$/);
+  const testsResponse = await send({
+    type:"setSecurityLevel",
+    level:"high",
+    tabId:7,
+  });
+  assert.equal(testsResponse.result.securityLevel, "high");
+  assert.deepEqual(Array.from(testsResponse.result.analysisTests),
+    ["decoders","execution","injection","obfuscation"]);
+  const updatedState = await send({type:"getState",tabId:7});
+  assert.equal(updatedState.result.securityLevel, "high");
+  assert.deepEqual(Array.from(updatedState.result.analysisTests),
+    ["decoders","execution","injection","obfuscation"]);
+  const paranoidResponse = await send({
+    type:"setSecurityLevel",
+    level:"paranoid",
+    tabId:7,
+  });
+  assert.equal(paranoidResponse.result.securityLevel, "paranoid");
+  assert.equal(paranoidResponse.result.analysisTests.length, 5);
+  const invalidLevelResponse = await send({
+    type:"setSecurityLevel",
+    level:"extreme",
+    tabId:7,
+  });
+  assert.equal(invalidLevelResponse.ok, false);
+  assert.match(invalidLevelResponse.error, /Unknown security level/);
+  const inheritedLevelResponse = await send({
+    type:"setSecurityLevel",
+    level:"toString",
+    tabId:7,
+  });
+  assert.equal(inheritedLevelResponse.ok, false);
+  assert.match(inheritedLevelResponse.error, /Unknown security level/);
 
   rejectAllowRules = true;
   listeners.beforeRequest({
@@ -264,7 +454,7 @@ async function testBackgroundFlow() {
   });
   assert.equal(allowResponse.ok, true);
   assert.ok(dynamicRules.some(rule =>
-    rule.action.type === "allow" && rule.condition.regexFilter.includes("version=1")
+    rule.action.type === "allow" && rule.condition.urlFilter?.includes("version=1")
   ));
   const revokeResponse = await send({
     type: "revokeExact",
@@ -272,7 +462,7 @@ async function testBackgroundFlow() {
   });
   assert.equal(revokeResponse.ok, true);
   assert.ok(dynamicRules.some(rule =>
-    rule.action.type === "block" && rule.condition.regexFilter.includes("version=1")
+    rule.action.type === "block" && rule.condition.urlFilter?.includes("version=1")
   ));
   const cleanRevokeResponse = await send({
     type: "revokeExact",
@@ -280,7 +470,7 @@ async function testBackgroundFlow() {
   });
   assert.equal(cleanRevokeResponse.ok, true);
   assert.ok(dynamicRules.some(rule =>
-    rule.action.type === "block" && rule.condition.regexFilter.includes("clean\\.js")
+    rule.action.type === "block" && rule.condition.urlFilter?.includes("clean.js")
   ));
 
   listeners.beforeRequest({
@@ -318,11 +508,128 @@ async function testBackgroundFlow() {
   });
   assert.equal(offScanResponse.result.verdict, "no heuristic match");
   assert.ok(!local.autoAllowedUrls.includes("https://example.test/clean-off.js"));
+  const siteProtectionResponse = await send({
+    type:"setSiteProtection",
+    enabled:true,
+    siteHost:"example.test",
+    tabId:7,
+  });
+  assert.equal(siteProtectionResponse.ok, true);
+  assert.equal(siteProtectionResponse.result.protectionEnabledOnSite, true);
+  listeners.beforeRequest({
+    tabId:7,
+    type:"script",
+    url:"https://example.test/clean-site.js",
+    initiator:"https://example.test/",
+  });
+  await new Promise(resolve => setTimeout(resolve, 30));
+  const siteState = await send({
+    type:"getState",tabId:7,siteHost:"example.test",
+  });
+  assert.equal(siteState.result.protectionEnabled, false);
+  assert.equal(siteState.result.protectionEnabledOnSite, true);
+  assert.ok(siteState.result.siteAutoAllowedUrls["example.test"]
+    .includes("https://example.test/clean-site.js"));
+  assert.ok(dynamicRules.some(rule =>
+    rule.action.type === "allow" &&
+    rule.condition.initiatorDomains?.includes("example.test") &&
+    rule.condition.urlFilter?.includes("clean-site.js")
+  ));
+  const siteRevoke = await send({
+    type:"revokeExact",
+    url:"https://example.test/clean-site.js",
+    tabId:7,
+    siteHost:"example.test",
+  });
+  assert.equal(siteRevoke.ok, true);
+  assert.ok(dynamicRules.some(rule =>
+    rule.action.type === "block" &&
+    rule.condition.initiatorDomains?.includes("example.test") &&
+    rule.condition.urlFilter?.includes("clean-site.js")
+  ));
+  const siteAllow = await send({
+    type:"allowExact",
+    url:"https://example.test/clean-site.js",
+    tabId:7,
+    siteHost:"example.test",
+  });
+  assert.equal(siteAllow.ok, true);
+  assert.ok(dynamicRules.some(rule =>
+    rule.action.type === "allow" &&
+    rule.condition.initiatorDomains?.includes("example.test") &&
+    rule.condition.urlFilter?.includes("clean-site.js")
+  ));
   const enabledResponse = await send({type: "setProtection", enabled: true, tabId: 7});
   assert.equal(enabledResponse.result.protectionEnabled, true);
   assert.ok(enabledRulesets.includes("block_scripts"));
   assert.ok(local.autoAllowedUrls.includes("https://example.test/clean-off.js"));
   assert.ok(dynamicRules.some(rule => rule.action.type === "block"));
+  const siteDisabledResponse = await send({
+    type:"setSiteProtection",
+    enabled:false,
+    siteHost:"example.test",
+    tabId:7,
+  });
+  assert.equal(siteDisabledResponse.result.protectionEnabledOnSite, false);
+  assert.ok(dynamicRules.some(rule =>
+    rule.action.type === "allow" &&
+    rule.condition.initiatorDomains?.includes("example.test")
+  ));
+  const inheritSiteResponse = await send({
+    type:"setSiteProtection",
+    enabled:null,
+    siteHost:"example.test",
+    tabId:7,
+  });
+  assert.equal(inheritSiteResponse.result.protectionEnabledOnSite, true);
+
+  const setSmallLimit = await send({
+    type:"setScanLimit",
+    scanLimitKiB:64,
+    tabId:7,
+  });
+  assert.equal(setSmallLimit.ok, true);
+  assert.equal(setSmallLimit.result.scanLimitKiB, 64);
+  listeners.beforeRequest({
+    tabId:7,
+    type:"script",
+    url:"https://example.test/large.js",
+  });
+  await new Promise(resolve => setTimeout(resolve, 40));
+  let largeState = await send({type:"getState",tabId:7});
+  let largeItem = largeState.result.observed.find(item =>
+    item.url === "https://example.test/large.js"
+  );
+  assert.equal(largeItem.scan.verdict, "skipped");
+  assert.equal(largeItem.scan.reason, "Source exceeds the 64 KiB scan limit.");
+
+  const rejectInvalidLimit = await send({
+    type:"setScanLimit",
+    scanLimitKiB:15361,
+    tabId:7,
+  });
+  assert.equal(rejectInvalidLimit.ok, false);
+  assert.match(rejectInvalidLimit.error, /64 to 15360 KiB/);
+
+  const setLargerLimit = await send({
+    type:"setScanLimit",
+    scanLimitKiB:128,
+    tabId:7,
+  });
+  assert.equal(setLargerLimit.ok, true);
+  largeState = await send({type:"getState",tabId:7});
+  largeItem = largeState.result.observed.find(item =>
+    item.url === "https://example.test/large.js"
+  );
+  assert.equal(largeItem.scan.verdict, "no heuristic match");
+  assert.equal(largeState.result.scanLimitKiB, 128);
+  const setMaximumLimit = await send({
+    type:"setScanLimit",
+    scanLimitKiB:15360,
+    tabId:7,
+  });
+  assert.equal(setMaximumLimit.ok, true);
+  assert.equal(setMaximumLimit.result.scanLimitKiB, 15360);
 }
 
 testBackgroundFlow().then(

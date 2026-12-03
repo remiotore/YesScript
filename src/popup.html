@@ -8,20 +8,61 @@
 </head>
 <body>
   <header>
-    <h1>YesScript</h1>
+    <h1 id="popup-title">YesScript</h1>
     <label class="mode">
       <input id="protection-mode" type="checkbox">
-      <span>Protection enabled (block insecure and suspicious scripts)</span>
+      <span>Protection enabled globally (block insecure and suspicious scripts)</span>
     </label>
+    <div class="site-mode">
+      <label class="mode">
+        <input id="site-protection-mode" type="checkbox" disabled>
+        <span id="site-protection-label">Protection on this site</span>
+      </label>
+      <button id="site-inherit" type="button" disabled hidden>Use global setting</button>
+    </div>
+    <p id="site-mode-description" class="site-mode-description">Site protection follows the global setting.</p>
     <p id="status" role="status">Loading policy…</p>
     <button id="reload-page" type="button" hidden>Reload website</button>
   </header>
   <main>
-    <p class="note">When enabled, HTTP scripts and HTTPS scripts that are suspicious, unavailable, or too large to scan are blocked. Clean HTTPS scripts are allowed automatically. You can manually allow or revoke an exact script URL. When disabled, this extension allows all scripts. Reload the page to retry requests after changing policy.</p>
-    <div class="report-actions">
-      <button id="export-json" type="button">Export JSON</button>
-      <button id="export-csv" type="button">Export CSV</button>
-    </div>
+    <p class="note">When enabled, HTTP scripts and HTTPS scripts that are suspicious, unavailable, or too large to scan are blocked. HTTPS scripts with no heuristic matches are allowed automatically; this is not proof that they are safe. You can manually allow or revoke an exact script URL. When disabled, this extension allows all scripts. Reload the page to retry requests after changing policy.</p>
+    <section class="security-settings" aria-labelledby="security-level-heading">
+      <h2 id="security-level-heading">Analysis security level</h2>
+      <p class="note">Choose a preset. The selected level is saved automatically and rescans observed scripts.</p>
+      <fieldset class="security-levels">
+        <legend class="visually-hidden">Security level</legend>
+        <label class="security-level">
+          <input type="radio" name="security-level" value="low">
+          <span class="security-level-name">Low</span>
+          <span class="security-level-description">Fast execution checks</span>
+        </label>
+        <label class="security-level">
+          <input type="radio" name="security-level" value="medium">
+          <span class="security-level-name">Medium</span>
+          <span class="security-level-description">Execution, decoder, injection</span>
+        </label>
+        <label class="security-level">
+          <input type="radio" name="security-level" value="high">
+          <span class="security-level-name">High</span>
+          <span class="security-level-description">Adds obfuscation checks</span>
+        </label>
+        <label class="security-level">
+          <input type="radio" name="security-level" value="paranoid">
+          <span class="security-level-name">Paranoid</span>
+          <span class="security-level-description">All heuristic categories</span>
+        </label>
+        <form id="scan-limit-form" class="scan-limit-settings">
+          <label for="scan-limit-kib">Max scan size</label>
+          <div class="scan-limit-input">
+            <input id="scan-limit-kib" name="scanLimitKiB" type="number" min="64" max="15360" step="1" required>
+            <span>KiB</span>
+          </div>
+          <button type="submit">Save</button>
+          <span class="scan-limit-help" title="Range: 64 KiB–15 MiB. Larger scripts remain blocked without a scan.">64 KiB–15 MiB</span>
+        </form>
+      </fieldset>
+      <p id="security-level-status" class="visually-hidden" aria-live="polite"></p>
+    </section>
     <section class="chart-panel" aria-label="Script behavior signal chart">
       <h2>Observed behavior signals</h2>
       <canvas id="signal-chart" height="180" aria-label="Counts of static script behavior signals"></canvas>
@@ -59,7 +100,7 @@
     </header>
     <div class="source-controls">
       <button id="toggle-code-format" type="button">Show raw</button>
-      <span>Source is displayed as text and is never executed.</span>
+      <span>Formatted for review only; fetched source is unchanged and never executed.</span>
     </div>
     <pre class="source-code"><code id="full-script-code"></code></pre>
   </dialog>
